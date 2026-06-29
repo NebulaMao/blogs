@@ -5,6 +5,8 @@ type: "about"
 aside: false
 ---
 
+🌐 English version: [About](/en/about/)
+
 ## 你好，我是段尚易 👋
 
 网名 **星云猫**，GitHub [@nebulamao](https://github.com/nebulamao)。

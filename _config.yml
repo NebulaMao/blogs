@@ -8,7 +8,9 @@ subtitle: 'AI 技术分享'
 description: '段尚易（星云猫）的个人博客，专注 AI 技术相关的分享与思考'
 keywords: AI,人工智能,机器学习,深度学习,LLM,大模型,星云猫,nebulamao
 author: 星云猫
-language: zh-CN
+language:
+  - zh-CN
+  - en
 timezone: 'Asia/Shanghai'
 
 # URL

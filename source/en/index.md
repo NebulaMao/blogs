@@ -1,0 +1,23 @@
+---
+title: English
+date: 2026-06-20 00:49:44
+lang: en
+aside: false
+comments: false
+---
+
+## Welcome 👋
+
+This is the English section of **Nebulamao's Blog** — notes and write-ups on AI engineering: LLMs, agents, RAG, model quantization/fine-tuning, and the bugs I hit along the way.
+
+🌐 中文站点：<https://blogs.xmccln.top>
+
+### Posts
+
+- [Porting NVIDIA's CUDA Megakernel (MPK) to China's T-Head PPU-ZW810E](/en/porting-cuda-megakernel-mpk-to-thead-ppu-zw810e/)
+- [Hi, I'm Nebulamao — A Developer Who Believes in the "Super Individual"](/en/hello-im-nebulamao/)
+
+### More
+
+- [About](/en/about/)
+- [GitHub @nebulamao](https://github.com/nebulamao)

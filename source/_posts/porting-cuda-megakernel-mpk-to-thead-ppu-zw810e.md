@@ -15,6 +15,8 @@ description: 把专为 NVIDIA Hopper/Blackwell 手写的 Mirage Persistent Kerne
 cover: /images/mpk-ppu/01-ppu-smi-16cards.png
 ---
 
+> 🌐 English version: [Porting NVIDIA's CUDA Megakernel (MPK) to China's T-Head PPU-ZW810E](/en/porting-cuda-megakernel-mpk-to-thead-ppu-zw810e/)
+
 > 一个"理论上不可能"的实验：把专为 NVIDIA Hopper/Blackwell 手写的 Mirage Persistent Kernel(MPK)megakernel，跑到阿里平头哥的真武 810E(PPU-ZW810E，非 NVIDIA 架构)上——结果不仅跑通，单卡 Qwen3-8B 推理还**反超了 PPU 自家优化栈**。
 >
 > 这篇记录了完整的踩坑、破案和调优过程。所有数据来自真机。
