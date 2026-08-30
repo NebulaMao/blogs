@@ -35,6 +35,8 @@ The single root cause of the gap has been locked down with an isolation experime
 
 > **A kernel that contains tensor-core (`wmma`/`mma`) instructions loses occupancy (the number of blocks that can co-reside per SM) sharply as its shared-memory usage grows. MPK's megakernel both uses wmma for GEMM (93% of the time) AND launches with 160KB of dynamic smem (inflated by the attention task), so only 20 blocks reside at a time = only 20 of the 64 SMs are used = the 3.4× gap.**
 
+![Only 20 of 64 SMs resident](https://www.modelscope.cn/datasets/xmccln/img/resolve/master/2026/08/mpk-occupancy-1-sm-en-39f438.png)
+
 - It's **not** registers (VReg/SReg), **not** cooperative launch, **not** launch_bounds, **not** code size, **not** cp.async, **not** scheduler logic — every one of these was falsified in turn.
 - The fix is clear and **fully preserves the megakernel model**: drop launch smem to **≤64KB** → occupancy **20→64 (3.2× more SMs)** → expected ~9.4 ms/token ≈ matching/beating SGLang.
 - The only sticking point: the 160KB is inflated by attention's flash stage-2 buffer, and attention is only 3.8% of the time — shrinking it to buy 3× parallelism on the 93% path is a good trade.
@@ -59,6 +61,8 @@ Measured ZW810E HBM peak bandwidth (high-MLP, unrolled float4 stream micro-bench
 - MPK's `linear_kernel` already hits **~88%** of that config's theoretical ceiling at the 20×128 setting (530/600 GB/s) → **optimizing the linear_kernel inner loop is pointless; the bottleneck is only using 20/64 SMs.**
 
 Profiling (single card, no-cutlass, W=19/S=4): `TASK_LINEAR + TASK_LINEAR_WITH_RESIDUAL = 93%` (the same `linear_kernel`), attention 3.8%, everything else <3%.
+
+![Bandwidth: MPK vs SGLang vs HBM peak](https://www.modelscope.cn/datasets/xmccln/img/resolve/master/2026/08/mpk-occupancy-2-bw-en-467993.png)
 
 ---
 
@@ -114,6 +118,8 @@ Stuffing those instructions into a census kernel (compiled in, guarded by `if(*g
 - cp.async is innocent, plain load is innocent — 64 throughout.
 - **Only `wmma` + large smem**: occupancy stays at 64 below ~65KB, then 73-82KB→60, 98KB→40, **160KB→20**.
 
+![Occupancy vs smem: wmma vs plain load](https://www.modelscope.cn/datasets/xmccln/img/resolve/master/2026/08/mpk-occupancy-3-occ-en-9fa0f5.png)
+
 ### Mechanism (inferred)
 
 On the ZW810E, the tensor-core unit occupies extra per-SM state, which cuts the **effective smem budget of a wmma-containing kernel down to ~64-72KB/block (1 block/SM covering all 64 SMs)**. Above that, large-smem wmma blocks can only land on fewer and fewer SMs: 98KB→40 SMs used, 24 idle; 160KB→20 SMs used, 44 idle.
@@ -162,6 +168,8 @@ Attention is only **3.8%** of the time → shrinking its tile (or decoupling att
 | ≤50KB + more threads/block | 64 + higher BW/block | <9 | **beats it** |
 
 (Latency extrapolated linearly assuming bandwidth ∝ resident block count; needs end-to-end validation in practice.)
+
+![Expected ms/token per smem target](https://www.modelscope.cn/datasets/xmccln/img/resolve/master/2026/08/mpk-occupancy-4-payoff-en-8342e6.png)
 
 Stacking further: on top of 20→64 occupancy, if `linear_kernel` uses more threads/block (128→256), per-block bandwidth rises another ~1.76× (micro-benchmark), which should clearly beat SGLang.
 

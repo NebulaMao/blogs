@@ -33,6 +33,8 @@ description: MPK 单卡 decode 比 SGLang 慢 3.4× 的根因分析。通过独�
 
 > **含 tensor-core（`wmma`/`mma`）指令的 kernel，其 occupancy（每 SM 可同时驻留的 block 数）会随 shared-memory 用量增大而急剧下降。MPK 的 megakernel 既用 wmma 做 GEMM（占 93% 时间），又按 160KB 动态 smem 启动（被 attention task 撑起来），于是每次只有 20 个 block 驻留 = 只用了 64 个 SM 中的 20 个 = 3.4× 差距。**
 
+![64 个 SM 里只有 20 个驻留](https://www.modelscope.cn/datasets/xmccln/img/resolve/master/2026/08/mpk-occupancy-1-sm-zh-63866b.png)
+
 - **不是**寄存器（VReg/SReg）、**不是** cooperative launch、**不是** launch_bounds、**不是**代码体积、**不是** cp.async、**不是**调度器逻辑 —— 这些全部被逐一证伪。
 - 修复方向明确且**完全保留 megakernel 模型**：把启动 smem 降到 **≤64KB** → occupancy **20→64（3.2× 更多 SM）** → 预期 ~9.4 ms/token ≈ 打平/超越 SGLang。
 - 唯一卡点：160KB 由 attention 的 flash stage-2 缓冲撑起，而 attention 只占 3.8% 时间 —— 缩它换 93% 路径的 3× 并行度，划算。
@@ -57,6 +59,8 @@ Decode（batch≈1）是**内存带宽瓶颈**：每个权重只读一次，算�
 - MPK 的 `linear_kernel` 在 20×128 配置下已达该配置理论上限的 **~88%**（530/600 GB/s）→ **优化 linear_kernel 内层循环没用，瓶颈是只用了 20/64 个 SM**。
 
 profiling（单卡 no-cutlass，W=19/S=4）：`TASK_LINEAR + TASK_LINEAR_WITH_RESIDUAL = 93%`（同一个 `linear_kernel`），attention 3.8%，其余 <3%。
+
+![带宽对比：MPK vs SGLang vs HBM 峰值](https://www.modelscope.cn/datasets/xmccln/img/resolve/master/2026/08/mpk-occupancy-2-bw-zh-ff89bd.png)
 
 ---
 
@@ -112,6 +116,8 @@ profiling（单卡 no-cutlass，W=19/S=4）：`TASK_LINEAR + TASK_LINEAR_WITH_RE
 - cp.async 无罪，普通 load 无罪 —— 全程 64。
 - **只有 `wmma` + 大 smem**：occupancy 在 ~65KB 以下还是 64，往上 73-82KB→60，98KB→40，**160KB→20**。
 
+![occupancy 随 smem 变化：wmma vs 普通 load](https://www.modelscope.cn/datasets/xmccln/img/resolve/master/2026/08/mpk-occupancy-3-occ-zh-be29b9.png)
+
 ### 机制（推断）
 
 ZW810E 上 tensor-core 单元占用每 SM 的额外状态，使含 `wmma` 的 kernel 的**有效 smem 配额被砍到 ~64-72KB/block（1 block/SM 覆盖全部 64 SM）**。超过这个量，大 smem 的 wmma block 只能落在越来越少的 SM 上：98KB→40 个 SM 使用、24 个闲置；160KB→20 个 SM 使用、44 个闲置。
@@ -160,6 +166,8 @@ attention 只占 **3.8%** 时间 → 缩它的 tile（或把 attention 的 smem 
 | ≤50KB + 更多线程/block | 64 + 更高带宽/block | <9 | **超越** |
 
 （延迟按带宽 ∝ 驻留 block 数线性外推；实际需端到端验证。）
+
+![不同 smem 目标下的预期 ms/token](https://www.modelscope.cn/datasets/xmccln/img/resolve/master/2026/08/mpk-occupancy-4-payoff-zh-0c1be0.png)
 
 进一步叠加：在 20→64 occupancy 之上，若 `linear_kernel` 改用更多线程/block（128→256），单 block 带宽再 ~1.76×（微基准），有望明确超越 SGLang。
 
