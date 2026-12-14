@@ -39,6 +39,8 @@ Hexo + Butterfly 主题搭建的个人博客，**中英双语站**。部署由 G
 
 5. 提交并推送到 `main`，GitHub Actions 自动部署。
 
+6. **同步到外部社区（存草稿）**：部署完成后用 `crosspost` skill（`.claude/skills/crosspost/`）把中文版发到 ModelScope 研习社；如果是昇腾相关的文章，再发一份到昇腾社区。默认只存草稿，把草稿链接交给用户审阅，**用户明确说"发布"之后才加 `--publish`**。这一步要用用户本机已登录的 Chrome，所以不能放进 GitHub Actions。
+
 ### 独立页面（about 等）也是双语
 
 - 中文：`source/<page>/index.md`

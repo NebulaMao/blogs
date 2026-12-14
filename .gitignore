@@ -6,5 +6,7 @@ node_modules/
 public/
 .deploy*/
 _multiconfig.yml
-.claude/
+.claude/*
+!.claude/skills/
+.crosspost-out/
 .playwright-mcp/

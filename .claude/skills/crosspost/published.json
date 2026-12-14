@@ -1,0 +1,30 @@
+{
+  "ascendc-mix-kernel-cube-vector-pipeline": {
+    "ascend": {
+      "status": "draft",
+      "url": "https://www.hiascend.com/developer/blog/post-topic?sectionId=01114178463186129014&topicId=tmp-bb4d1db13bae4af4a092d06065ce9fba",
+      "at": "2026-12-14 01:02:44",
+      "note": "Ascend C 版块; 草稿 id tmp-bb4d1db13bae4af4a092d06065ce9fba"
+    },
+    "modelscope": {
+      "status": "draft",
+      "url": "https://modelscope.cn/learn/edit/440356",
+      "at": "2026-12-14 01:02:44",
+      "note": "article id 440356"
+    }
+  },
+  "qwen4-ascendc-operator-finetune": {
+    "modelscope": {
+      "status": "draft",
+      "url": "https://modelscope.cn/learn/edit/440357",
+      "at": "2026-12-14 01:19:37",
+      "note": "article id 440357"
+    },
+    "ascend": {
+      "status": "draft",
+      "url": "https://www.hiascend.com/developer/blog/post-topic?sectionId=01114178463186129014&topicId=tmp-52c6c6cce4fd4c1f88c3c9303f9d2b41",
+      "at": "2026-12-14 01:19:37",
+      "note": "Ascend C 版块; 草稿 id tmp-52c6c6cce4fd4c1f88c3c9303f9d2b41"
+    }
+  }
+}
