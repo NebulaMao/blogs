@@ -15,16 +15,16 @@
   },
   "qwen4-ascendc-operator-finetune": {
     "modelscope": {
-      "status": "draft",
-      "url": "https://modelscope.cn/learn/edit/440357",
-      "at": "2026-12-14 01:19:37",
+      "status": "published",
+      "url": "https://modelscope.cn/posts/440357",
+      "at": "2026-12-14 01:26:59",
       "note": "article id 440357"
     },
     "ascend": {
-      "status": "draft",
-      "url": "https://www.hiascend.com/developer/blog/post-topic?sectionId=01114178463186129014&topicId=tmp-52c6c6cce4fd4c1f88c3c9303f9d2b41",
-      "at": "2026-12-14 01:19:37",
-      "note": "Ascend C 版块; 草稿 id tmp-52c6c6cce4fd4c1f88c3c9303f9d2b41"
+      "status": "published",
+      "url": "https://www.hiascend.com/developer/blog/details/02234232593980356309",
+      "at": "2026-12-14 01:26:59",
+      "note": "Ascend C 版块; 外链已转纯文本（白名单限制）"
     }
   }
 }

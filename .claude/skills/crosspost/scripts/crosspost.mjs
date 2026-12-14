@@ -186,7 +186,15 @@ doc.querySelectorAll('img').forEach(e=>{const s=e.getAttribute('src');if(uploade
 const pics=[],links=[];
 doc.querySelectorAll('img').forEach(e=>{const s=e.getAttribute('src');if(!s)return;if(!/^https?:\\/\\/./.test(s)){e.remove();return;}
   const n='pic_'+pics.length;pics.push({fileName:n,filePath:s,fileType:0,filePathType:0});e.setAttribute('src','cid:'+n);});
-doc.querySelectorAll('a').forEach(e=>{const h=e.getAttribute('href');if(!h)return;if(!/^https?:\\/\\/./.test(h)){e.replaceWith(...e.childNodes);return;}
+// 昇腾's publish-time validator (submit-topic) rejects an href containing '@' and any URL off
+// its whitelist, though save-topic-draft accepts both. Those links are unwrapped to "text（url）"
+// so the URL stays readable to a human; the rest become cid:link_N.
+const ALLOW=/(^|\\.)(hiascend\\.com|huawei\\.com)$/;
+const rejected=(h)=>{try{return h.includes('@')||!ALLOW.test(new URL(h).hostname);}catch{return true;}};
+doc.querySelectorAll('a').forEach(e=>{const h=e.getAttribute('href');if(!h)return;
+  if(!/^https?:\\/\\/./.test(h)){e.replaceWith(...e.childNodes);return;}
+  if(rejected(h)){const t=(e.textContent||'').trim();const rep=(t&&t!==h)?t+'（'+h+'）':h;
+    e.replaceWith(document.createTextNode(rep));md=md.split('['+t+']('+h+')').join(rep);return;}
   const n='link_'+links.length;links.push({title:'',href:h,name:n});e.setAttribute('href','cid:'+n);});
 pics.forEach(p=>{md=md.split(p.filePath).join('cid:'+p.fileName);});
 links.forEach(l=>{md=md.split('('+l.href+')').join('(cid:'+l.name+')');});

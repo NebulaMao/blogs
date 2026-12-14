@@ -16,7 +16,7 @@
 | 图片授权 | `GET /devCenter/bbs/user/get-file-server-auth-code?filePostfix=png&scene=1` → `data.result`（authCode） |
 | 图片上传 | `POST https://fileserver.developer.huaweicloud.com/FileServer/uploadFile`，FormData 字段 `fileCount=1, file, authCode` → `result.resultCode==='0'`，`result.UploadFileRsp.fileInfoList[0].fileDestUlr`（字段名本身就拼错成 Ulr） |
 | 存草稿 | `POST /devCenter/bbs/user/topic/save-topic-draft` → `data.topicId`（形如 `tmp-…`） |
-| 发布 | `POST /devCenter/bbs/user/topic/submit-topic`（请求体与存草稿相同，只是 `isSubmitTopic:'1'`） |
+| 发布 | `POST /devCenter/bbs/user/topic/submit-topic`（请求体与存草稿相同，只是 `isSubmitTopic:'1'`）→ `data.topicId` 是正式帖子 id |
 | 草稿列表 / 删除 | `GET /devCenter/bbs/user/topic/get-topic-draft-list-v2`；`POST /devCenter/bbs/user/delete-topic-draft` |
 
 请求体（Markdown 编辑器，`editorType: 2`）：
@@ -33,6 +33,11 @@
 
 - 这与前端 `q()` 的转换一致：html 和 md 里的图片 URL 替换成 `cid:pic_N`，链接替换成 `cid:link_N`。非 http 链接去掉 `<a>` 只保留文字，非 http 图片直接删除。
 - **外链图片会导致保存失败**（`5008 转储下载失败`），必须先上传到 fileserver，再用返回的地址替换。
+- **发布期才会做的两条链接校验**（`save-topic-draft` 全部放行，`submit-topic` 才拦）：
+  - href 含 `@` → `HD.65111001` `hrefList[N].href wrong fomat of HrefInfo.href`（防 userinfo 伪装）；
+  - 域名不在白名单 → `HD.65120041` `url is not in white list`，实测个人博客和 modelscope.cn 都不在内。
+  脚本的处理是把这类 `<a>` 拆成 `文字（地址）` 纯文本，同时同步改 md，这样正文里地址仍然可读。
+- 发布还要求账号完成实名认证，存草稿不要求。
 - 页面地址：草稿编辑 `/developer/blog/post-topic?sectionId=<fid>&topicId=<tmp-…>`；正式帖子 `/developer/blog/details/<topicId>`。
 
 ## ModelScope 研习社（modelscope.cn）

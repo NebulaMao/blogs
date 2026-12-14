@@ -51,7 +51,8 @@ agent-browser tab close <tId>
 - 返回 `{ok:true, draftId, editUrl, drafts:[…]}`。`editUrl` 就是站内 Markdown 编辑器里的这篇草稿，用户可以打开审阅，再自己点发布。
 - 更新已有草稿时加 `--draft-id tmp-…`。版块名或标签不在列表里时，返回 `{error, options:[…]}` 并附上可选值。
 - 其他参数：`--type 原创|转载|翻译`（默认原创），`--no-notify`（关闭回帖通知）。
-- 正式发布（`--publish`）成功后返回 `url`（`/developer/blog/details/<topicId>`）。站点要求账号先完成实名认证，否则发布会被拒绝，存草稿不受影响。
+- 正式发布（`--publish`）成功后返回 `url`（`/developer/blog/details/<topicId>`），草稿会被消费掉。
+- **昇腾对外链很严格，且只在发布时校验**（存草稿不校验）：含 `@` 的地址会报 `hrefList[N].href wrong fomat`，非白名单域名会报 `url is not in white list`。脚本已自动把所有非 `hiascend.com` / `huawei.com` 的链接拆成「文字（地址）」纯文本，地址仍然可读可复制，只是不可点击——包括文末那条原文链接。
 
 **ModelScope 研习社：**
 
@@ -94,4 +95,5 @@ crosspost:
 ## 出错时
 
 - 页面脚本都会返回 `{ok:false, error|step, resp}`，`resp` 是站点的原始响应。先读 `resp` 里的 code 和 msg。
+- 存草稿成功、发布却失败，基本都是昇腾的发布期校验（外链白名单、实名认证）。草稿还在，修好后带 `--draft-id` 重发即可。
 - 站点改版导致接口或格式失效时，排查方法和全部接口细节见 [references/api.md](references/api.md)。原则是**抓一次站点自己发出的请求，照着它的格式发 fetch**，不要退回到 UI 点击。
