@@ -14,7 +14,7 @@ tags:
   - Kernel Optimization
 categories:
   - AI Engineering
-description: "Fine-tuning Qwen4-35B-A3B (56B params, including a 38.15 GiB PLE table) into an Ascend C kernel optimization specialist on 4 × Ascend 910B2. Three things: how FSDP2 plus a shared CPU PLE took four-card AICore utilization from 0% to 64–70%; the three data traps hit across eight rounds (offline DPO win rates that lie, cross-model CoT distillation, small-sample collapse); and what happened when the model was finally put on real hardware — it cured the base model's analysis paralysis, then repeated one sentence 164 times. All numbers from real runs."
+description: "Fine-tuning Qwen4-35B-A3B (56B params, including a 38.15 GiB PLE table) into an Ascend C kernel optimization specialist on 4 × Ascend 910B2. Three things: how FSDP2 plus a shared CPU PLE took four-card AICore utilization from 0% to 64–70%; the three data traps hit across eight rounds (offline DPO win rates that lie, cross-model CoT distillation, small-sample collapse); and how the generation that topped every offline metric went on to repeat a single sentence 164 times under a long-decode stress test. All numbers from real runs."
 ---
 
 > 🌐 中文版：[把 Qwen4-35B 训成 Ascend C 算子优化模型](/2026/12/14/qwen4-ascendc-operator-finetune/)
@@ -34,8 +34,7 @@ description: "Fine-tuning Qwen4-35B-A3B (56B params, including a 38.15 GiB PLE t
    - a version with a **91.67%** offline DPO win rate generated output **indistinguishable from the untuned base**;
    - using another model's `<think>` as the training signal **destroyed Qwen4's own self-checking** (it started dropping the `REFLECT` branch);
    - a hundred-sample high-intensity SFT topped every offline metric and then **repeated a single sentence 164 times** under long greedy decoding.
-4. **Putting the model behind an agent on real hardware produced a genuine surprise.** The fine-tune cured the base model's *analysis paralysis*: in the same 60 minutes, stock Qwen4 made **304 tool calls and never once ran the compiler**, while the fine-tune wrote all 7 files and got **a 100% clean build running on a real 910B**. Neither one got the numerics right — 0 submissions, 0 points.
-5. **What blocks correctness is the base model, not the fine-tune.** Given the same buggy kernel blind, the LoRA-free stock model found only 2.5 of 8 real bugs and hallucinated code across branches. Line-by-line state tracking through Ascend C's **in-place-overwriting `LocalTensor` APIs, 32 B-aligned copies, and Queue/Pipe synchronization** is a native blind spot of the base model.
+4. **The generation that topped every offline metric falls apart under long decoding.** Phase 2 closes 4/4 unseen operators, stops naturally 4/4, and loops zero times — but hand it one long debugging prompt that needs multi-step self-correction and it repeats a single sentence 164 times after 1,914 characters, where the stock base model writes 25,264 characters with no repetition at all. **Short-output evaluation cannot see this.**
 
 ---
 
@@ -56,6 +55,8 @@ Everything flows from #1. The issue isn't "many parameters" — it's that **one 
 ---
 
 ## 3. Actually using all four cards
+
+![Figure 1: on the same 4 × 910B box, single-process device_map layer splitting versus 4-process FSDP2 with a shared CPU PLE](https://www.modelscope.cn/datasets/xmccln/img/resolve/master/2026/12/fig1-parallel-en-ffc2fa.png)
 
 ### 3.1 Confirm the bottleneck is the host
 
@@ -116,6 +117,8 @@ The resulting 83 MB `adapter_model.safetensors` checks out key by key: **640/640
 
 ### 3.4 Measured gains
 
+![Figure 2: changing only the parallelism — AICore utilization across the four cards, and two wall-clock measurements](https://www.modelscope.cn/datasets/xmccln/img/resolve/master/2026/12/fig2-throughput-en-5e3b96.png)
+
 | Metric | Single-process 4-card pipeline | **4-card native FSDP2 + shared CPU PLE** |
 |---|---|---|
 | AICore utilization | `0% / 0% / 0% / 0%` | **64% / 65% / 70% / 67%** |
@@ -171,6 +174,8 @@ The effect was immediate: Answer-Only holdout `eval_loss` fell from `0.9043` (wh
 
 (This switch has been productized and sent upstream as PR `#11107`.)
 
+![Figure 3: Gemini's gold `<think>` and Qwen4's native reasoning are heterogeneous, and what MASK_THINK_LOSS does by confining the gradient to the code after `</think>`](https://www.modelscope.cn/datasets/xmccln/img/resolve/master/2026/12/fig3-cot-trap-en-c1e54b.png)
+
 ### Decoupling knowledge from style: Phase 1 / Phase 2
 
 v2 exposed a new problem: the 74 hardware knowledge samples added were only **10.6%** of the effective supervised characters, drowned by 78 long code samples. The model scored **0/8** on hardware questions — still reciting pretrained misconceptions about L1 capacity and UB alignment granularity. And with `<think>` fully masked, it couldn't recall new knowledge during the thinking phase at all.
@@ -214,7 +219,7 @@ The biggest methodological takeaway was the evaluation standard. Three layers:
    - **`stop` rate**: natural ending versus hitting the `length` cutoff;
    - **loop-free**: any repetition.
 2. **A 12-question anti-forgetting exam**: 8 hardware red-line questions plus 4 applied optimization questions. Plus a `doubt` metric — how many times `Wait`/`Hmm`-style self-doubt markers appear in the reasoning, which directly quantifies whether the model is *confident* about hardware parameters.
-3. **A real agent on the leaderboard.** Put the model behind an agent with a documentation-retrieval MCP and a real 910B, cap it at 60 minutes, and see whether it can get an operator to compile, run on silicon, and produce correct numbers.
+3. **A long-decode stress test.** The first two layers produce outputs around 2 K tokens, which says nothing about stability over a long generation. So there is one more prompt: a buggy kernel plus its measured output, no guidance of any kind, requiring multi-step self-correction all the way through.
 
 Layer 3 cannot be substituted by the other two — as the next section shows, it measured something they were both blind to.
 
@@ -225,6 +230,8 @@ One engineering detail worth writing down: **SGLang's default `skip_special_toke
 ## 6. Five generations, side by side
 
 All runs on 4-NPU SGLang ACLGraph, `temperature=0.0`, `skip_special_tokens=false`:
+
+![Figure 4: how five generations ended on four unseen holdout operators, and output tokens on the two LayerNormV3 cases](https://www.modelscope.cn/datasets/xmccln/img/resolve/master/2026/12/fig4-holdout-en-4553f5.png)
 
 | Unseen operator case | Base (stock) | v2 (direct SFT) | Phase 1 v2 (KB+methods) | **Phase 2 (FSDP2 AO-SFT)** | Phase 3 (DPO) |
 |---|---|---|---|---|---|
@@ -243,64 +250,33 @@ Three things worth calling out:
 
 ---
 
-## 7. On real hardware: an unexpected reversal
+### What layer 3 found: the best offline generation collapses under long decoding
 
-The last step: put Phase 2 behind an agent (documentation MCP plus a real 910B), give it 60 minutes to write `LayerNormV3`, then run the stock base model through **the identical prompt, MCP set and time limit** as a control.
+Every case above finished inside 2 K tokens — which is exactly why the third layer exists. Take one buggy `LayerNormV3` kernel, its tiling and its measured output (`y = 1.5365e16`, `mean = 0`), pack them into a single unguided debugging prompt, and send it at `T=0.0` to both the stock base model and Phase 2:
 
-The result contradicted every offline metric:
-
-| Dimension | **Stock base** | **Phase 2 fine-tune** |
+| | Base (stock) | **Phase 2** |
 |---|---|---|
-| Tool calls in 60 min | **304** | 70 |
-| Thinking blocks / log volume | 214 blocks / **1.92 M characters** | 33 blocks / 115 K characters |
-| Whitelisted code actually written | **3 skeleton files (102 lines)**, core kernel **0 lines** | **all 7 files** |
-| Compiler runs | **0** | 9 (`op_host` fully clean); 100% clean build producing `.run` |
-| Runs on real 910B | **0** | **11** |
-| Submissions / score | 0 / 0 | 0 / 0 |
+| Reasoning length | **25,264 characters** | 1,914 characters |
+| Repetition | **none** | the same sentence **164 times**, until the budget ran out |
 
-**The stock model fell into textbook analysis paralysis.** Its retrieval and reasoning are genuinely strong — it dug out `TBuf::GetWithOffset`, `TPipe::FetchEventID`, `event_t` on its own — but every time it was about to write v1 it talked itself out of it: agonizing over gamma broadcast strategy, over whether to tile large H, over whether `bfloat16_t` is a compiler builtin. It timed out at minute 60 having gone to grep the `GM_ADDR` typedef for the 182nd time, while knowing full well the compiler would resolve it. The prompt contained three explicit rules demanding "write a 120–180 line minimal baseline and compile it immediately". It could not comply.
+On identical input, the generation that closed 4/4 and looped 0/12 drops into a probability absorbing state the moment it enters multi-step self-correction. **The cause is a hundred-sample corpus hammered at high intensity, which makes the policy distribution brittle** — the variable-name recursion loop Phase 3 showed on `#0` was the early symptom of the same illness, misread at the time as a one-off.
 
-**The fine-tune just started writing**, iterating in small steps anchored on real compiler errors: built clean, loaded onto silicon, ran. That's a genuine gain from Phase 2 — and one the 4/4 closure table cannot show at all.
-
-It also **failed the numerics** — all 11 silicon runs returned `Wrong Answer`, stuck on 6 kernel bugs.
-
-### Was the fine-tune damaged, or did the base never know?
-
-Packaging the buggy kernel, its tiling and the measured output (`y = 1.5365e16`, `mean = 0`) verbatim into one unguided debugging prompt at `T=0.0`, sent to both models, separated the two questions cleanly:
-
-| Real bug | **Stock base** | **Phase 2** |
-|---|---|---|
-| Reasoning stability | **25,264 chars, 0 repetitions** | after **1,914 chars**, repeated one sentence **164 times** until the budget ran out |
-| 1. FP32 branch never writes `yLocal` | ❌ missed (hallucinated the other branch's `Cast` into it) | ❌ stuck repeating |
-| 2. `Mul(xRow, xRow, xRow)` overwrites in place | ❌ missed | ❌ stuck repeating |
-| 3. `rstd` formula wrong twice over | ❌ missed (line comments read `OK. OK. OK.`) | ✅ **caught it in the first sentence** |
-| 4. `DataCopy(..., 1)` copies 4 B, violating 32 B alignment | ⚠️ half credit | ❌ stuck repeating |
-| 5. `gammaLen` computed as 8 instead of 48 | ❌ missed | ❌ stuck repeating |
-| 6. `gammaOff` multi-core offset overrun | ✅ caught | ❌ stuck repeating |
-| 7. `ubRowStride` mismatched with the packed copy | ✅ caught | ❌ stuck repeating |
-| 8. `gammaBuf` queue/sync missing | ❌ missed | ❌ stuck repeating |
-
-Both conclusions hold at once:
-
-1. **Phase 2 really did collapse.** At 8.4 K context and `T=0.0`, the moment it entered multi-step self-correction it fell into an absorbing state and repeated one sentence 164 times — while the stock model produced 25 K characters with zero repetition on identical input. The cause is straightforward: hundred-sample high-intensity SFT made the policy distribution brittle.
-2. **But that is not why correctness failed.** The stock model found 2.5 of 8 bugs and hallucinated code across branches (importing the `Cast` from the `if (!float)` branch into the `else`). **An untuned base would have been stuck on the same bugs.** Phase 2, for its part, spotted the formula error faster than the base did — it just couldn't follow that correct opening anywhere.
-
-**The base model's blind spot is very specific.** Ascend C is full of **void-returning, in-place-overwriting `LocalTensor`** vector APIs, which require the reader to maintain each tensor's current value mentally. Add 32 B alignment granularity, the semantic gap between `DataCopy` and `DataCopyPad`, Queue/Pipe synchronization state, and multi-dimensional tiling-axis offsets, and you get a **line-by-line dataflow state tracking** problem with almost no corresponding signal in general pretraining.
+Only long decoding reveals this. Closure rate, `stop` rate and `eval_loss` all look fine, because they measure whether the model writes *correctly*, not whether it holds together when it writes *for a long time*.
 
 ---
 
-## 8. What the next round has to fix
+## 7. What the next round has to fix
 
 The two control experiments pinned down two independent problems:
 
 1. **Stop the collapse.** No more hammering a hundred samples for many epochs. Either keep the full long reasoning, mix in general code and debugging replay data, and drop the LR and epoch count — or go straight to RL with a KL penalty.
-2. **Fill the blind spot.** Build multi-turn real debugging traces specifically of the form "**compiles but `Wrong Answer` → track `LocalTensor` state line by line → localize the overwrite/alignment/sync bug → minimal precise fix until `PASSED`**". Piling on more "how to write a new operator" data will not cover this.
+2. **Add debugging trajectories.** What layer 3 exposed is that the model cannot sustain multi-step self-correction, and the corpus is entirely "write a new operator from scratch". The missing kind is the opposite: **hand it a kernel that compiles but returns the wrong numbers, track `LocalTensor` state line by line, localize the in-place-overwrite / alignment / sync problem, and make the minimal fix**. No amount of generation-style data produces these multi-turn traces.
 
-Beyond that, once the corpus reaches hundreds-to-thousands of samples, the right move is to **initialize the policy from Phase 2 and run GRPO on `verl-ascend`**, with rewards from real CANN compilation, numerical comparison, and `msprof`-measured microsecond speedups. **Static small-sample preference tuning has hit its ceiling** — no offline win rate converts into a `PASSED` on silicon.
+Beyond that, once the corpus reaches hundreds-to-thousands of samples, the right move is to **initialize the policy from Phase 2 and run GRPO on `verl-ascend`**, with rewards from real CANN compilation, numerical comparison, and `msprof`-measured microsecond speedups. **Static small-sample preference tuning has hit its ceiling** — no offline win rate buys robustness under long decoding.
 
 ---
 
-## 9. Field notes
+## 8. Training field notes
 
 A selection that might save someone else time (all measured):
 
@@ -313,11 +289,10 @@ A selection that might save someone else time (all measured):
 | FSDP2 reports `Unused keys: ['group_by_length']` / `save_only_model` incompatible | `transformers 5.27` removed the former; `SHARDED_STATE_DICT` disallows the latter | Drop both from the YAML; use `PYTORCH_NPU_ALLOC_CONF=expandable_segments:True` for 8K dynamic-length fragmentation |
 | 4-card FSDP2 DPO: `Image features and image tokens do not match (20 vs 64)` | The collator injects dummy images for text-only multi-process batches, misaligned by DPO's split forward | Skip dummy images when text-only with a frozen vision tower |
 | `</think>` vanishes from sampled output | It's a special token and SGLang defaults to `skip_special_tokens=True` | **Pass `false` explicitly on every sampling/eval request** |
-| SGLang throughput drops to zero at concurrency 8 | Hits the Ascend SGLang Qwen4 Mamba concurrency limit | Keep concurrency `≤ 4` |
 
 ---
 
-## 10. Artifacts
+## 9. Artifacts and dashboard
 
 - **Model**: [`xmccln/qwen-op`](https://www.modelscope.cn/models/xmccln/qwen-op) — full merged weights (105.84 GiB, all 128 PLE shards preserved), plus a **247 MB single LoRA** that mathematically merges both stages into one `r=48, alpha=96` adapter (max absolute deviation from the two-stage sum: `4.07e-10`) that mounts directly onto stock `Qwen/Qwen4-35B-A3B`.
 - **Training dashboard**: [SwanLab `qwen4-ascendc-opt`](https://swanlab.cn/@Nebulamao/qwen4-ascendc-opt) — full curves for all eight rounds.
@@ -328,8 +303,8 @@ A selection that might save someone else time (all measured):
 
 ---
 
-## 11. Three sentences, if that's all you keep
+## 10. Three sentences, if that's all you keep
 
 1. **Find out which side the bottleneck is on first.** NPUs at 0% while the host CPU sits at 155% means no amount of learning-rate tuning will help — that's an engineering problem, not a training problem.
-2. **Offline metrics lie, and they lie thoroughly.** A 91.67% DPO win rate, 83.3% reward accuracy, and monotonically falling eval loss are all perfectly compatible with repeating one sentence 164 times on real hardware. The only thing that counts is a full long decode on the actual device.
-3. **Fine-tuning fixes behavior, not missing knowledge.** Phase 2 cured the base model's analysis paralysis (behavior) but could not supply line-by-line Ascend C dataflow tracking (knowledge). Decide which one you're fixing before you design the corpus.
+2. **Offline metrics lie, and they lie thoroughly.** A 91.67% DPO win rate, 83.3% reward accuracy, and monotonically falling eval loss are all perfectly compatible with repeating one sentence 164 times. The only thing that counts is a full long decode on the actual device.
+3. **A hundred samples can move style; they cannot move distributional robustness.** The same hyperparameters that make the model accurate and token-efficient on short outputs also make it brittle over long ones. If you want both from a small corpus, you have to mix in general data or move to RL with a KL penalty.
