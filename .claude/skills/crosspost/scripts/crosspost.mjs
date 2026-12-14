@@ -393,8 +393,9 @@ function record(slug, platform, status, url, note) {
 const USAGE = `usage:
   crosspost.mjs list
   crosspost.mjs prepare <slug> [--cover <path>]
-  crosspost.mjs ascend <slug> --section <博客版块> --tags <t1,t2,..≤5> [--type 原创|转载|翻译] [--no-notify] [--draft-id <tmp-…>] [--topic-id <已发布帖子 id>] [--publish]
-  crosspost.mjs modelscope <slug> [--tags <t1,t2,..>] [--desc <简介≤200>] [--id <已有文章Id>] [--publish]
+  crosspost.mjs ascend <slug> --section <博客版块> --tags <t1,t2,..≤5> [--type 原创|转载|翻译] [--no-notify] [--draft-id <tmp-…>] [--topic-id <已发布帖子 id>] [--publish] [--update]
+  crosspost.mjs modelscope <slug> [--tags <t1,t2,..>] [--desc <简介≤200>] [--id <已有文章Id>] [--publish] [--update]
+  --update: 改这篇文章在该平台已经发出去的那一份，id 从 published.json 里读，不用手填
   crosspost.mjs record <slug> <ascend|modelscope> <draft|published> <url> [note]
 The ascend/modelscope commands print a page script: pipe it into \`agent-browser eval --stdin\` in a logged-in tab.`;
 const [cmd, ...args] = process.argv.slice(2);
@@ -404,6 +405,18 @@ const listArg = (v) => (Array.isArray(v) ? v.map(String) : String(v || '').split
 // Optional per-post defaults in front-matter:
 //   crosspost: { ascend: { section: Ascend C, tags: [..], type: 原创 }, modelscope: { tags: [..], desc: .. } }
 //   crosspost: false              # never cross-post this post
+// --update: recover the live id for <slug> on <platform> from published.json.
+// Ascend keeps it in the URL (/developer/blog/details/<topicId>), ModelScope in /posts/<id>.
+const liveId = (slug, platform) => {
+  const rec = (readLog()[slug] || {})[platform];
+  if (!rec) die(`${slug}: published.json has no ${platform} entry yet — publish it first, or pass the id explicitly`);
+  if (rec.status !== 'published')
+    die(`${slug}: the ${platform} entry is a ${rec.status}, not published — use --draft-id/--id for drafts`);
+  const m = String(rec.url || '').match(platform === 'ascend' ? /\/details\/(\w+)/ : /\/(?:posts|learn)\/(\d+)/);
+  if (!m) die(`${slug}: cannot read the ${platform} id out of ${rec.url}`);
+  return m[1];
+};
+
 const platformDefaults = (meta, platform) => {
   if (meta.crosspost === false || (meta.crosspost && meta.crosspost[platform] === false))
     die(`${meta.slug}: front-matter says crosspost: false for ${platform}`);
@@ -413,8 +426,10 @@ if (cmd === 'list') list();
 else if (cmd === 'prepare') { const cover = flag('--cover'); if (!args[0]) die(USAGE); await prepare(args[0], { cover }); }
 else if (cmd === 'ascend') {
   let section = flag('--section'); let tags = listArg(flag('--tags')); let type = flag('--type');
-  const notify = !bool('--no-notify'); const publish = bool('--publish'); const draftId = flag('--draft-id'); const topicId = flag('--topic-id');
+  const notify = !bool('--no-notify'); const publish = bool('--publish'); const draftId = flag('--draft-id');
+  const update = bool('--update'); let topicId = flag('--topic-id');
   if (!args[0]) die(USAGE);
+  if (update) topicId = topicId || liveId(args[0], 'ascend');
   const { meta, md } = await loadPrepared(args[0]);
   const fm = platformDefaults(meta, 'ascend');
   section = section || fm.section; tags = tags.length ? tags : listArg(fm.tags); type = type || fm.type || '原创';
@@ -423,13 +438,15 @@ else if (cmd === 'ascend') {
   process.stdout.write(ascendApiScript({ title: meta.title, md, html: marked.parse(md), images: meta.images, section, tags, type, notify, publish, draftId, topicId }));
 }
 else if (cmd === 'modelscope') {
-  const tags = flag('--tags'); const desc = flag('--desc'); const id = flag('--id'); const publish = bool('--publish');
+  const tags = flag('--tags'); const desc = flag('--desc'); const publish = bool('--publish');
+  const update = bool('--update'); let id = flag('--id');
   if (!args[0]) die(USAGE);
+  if (update) id = id || liveId(args[0], 'modelscope');
   const { meta, md } = await loadPrepared(args[0]);
   const fm = platformDefaults(meta, 'modelscope');
   const description = desc || fm.desc || meta.description || meta.title;
   const domains = tags ? listArg(tags) : fm.tags ? listArg(fm.tags) : meta.tags;
-  process.stdout.write(modelscopeApiScript({ title: meta.title, md, description, domains, images: meta.images, cover: meta.cover, publish, articleId: id }));
+  process.stdout.write(modelscopeApiScript({ title: meta.title, md, description, domains, images: meta.images, cover: meta.cover, publish: publish || update, articleId: id }));
 }
 else if (cmd === 'record') { if (args.length < 4) die(USAGE); record(...args); }
 else die(USAGE);

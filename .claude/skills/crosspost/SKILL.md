@@ -50,7 +50,7 @@ agent-browser tab close <tId>
 
 - 返回 `{ok:true, draftId, editUrl, drafts:[…]}`。`editUrl` 就是站内 Markdown 编辑器里的这篇草稿，用户可以打开审阅，再自己点发布。
 - 更新已有草稿时加 `--draft-id tmp-…`。版块名或标签不在列表里时，返回 `{error, options:[…]}` 并附上可选值。
-- **改一篇已经发布的帖子**：加 `--topic-id <已发布帖子 id>`（不要用 `--draft-id`，也不用再加 `--publish`）。脚本会自己去取这篇帖子的 `postId` 再走 `edit-post`，返回 `{mode:'edit', postId, url}`。改完正文页有缓存，用带随机参数的地址或硬刷新才看得到新内容。
+- **改一篇已经发布的帖子**：用 `--update`（见「更新已经发出去的文章」一节）。想手填 id 就用 `--topic-id <已发布帖子 id>`，别用 `--draft-id`，也不用再加 `--publish`。
 - 其他参数：`--type 原创|转载|翻译`（默认原创），`--no-notify`（关闭回帖通知）。
 - 正式发布（`--publish`）成功后返回 `url`（`/developer/blog/details/<topicId>`），草稿会被消费掉。
 - **昇腾对外链很严格，且只在发布时校验**（存草稿不校验）：含 `@` 的地址会报 `hrefList[N].href wrong fomat`，非白名单域名会报 `url is not in white list`。脚本已自动把所有非 `hiascend.com` / `huawei.com` 的链接拆成「文字（地址）」纯文本，地址仍然可读可复制，只是不可点击——包括文末那条原文链接。
@@ -67,7 +67,7 @@ agent-browser tab close <tId>
 
 - 返回 `{ok:true, id, editUrl, cover}`。草稿里已经填好标题、正文、简介、标签、封面和所有者，在研习社「我的文章」里能看到。
 - 标签默认取文章 front-matter 的 `tags`，可以自由填写。简介默认取 `description`，超过 200 字会截断。
-- 更新已有文章时加 `--id <id>`。
+- 更新已有文章时加 `--id <id>`；已经发布过的用 `--update` 更省事（见下一节）。
 
 ## 每篇文章的默认参数（可选）
 
@@ -86,6 +86,29 @@ crosspost:
 ```
 
 命令行参数优先于 front-matter。
+
+## 更新已经发出去的文章
+
+正文改了、补了插图、删了章节之后，**不要重新投一份**，原地改：
+
+```bash
+B=.claude/skills/crosspost/scripts/crosspost.mjs
+node $B prepare <slug>                 # 重新生成产物，插图会重新抓取并内联
+
+# 昇腾：--update 自己从 published.json 取 topicId，再查 postId 走 edit-post
+node $B ascend <slug> --section "Ascend C" --tags "..." --update > .crosspost-out/<slug>/ascend.js
+agent-browser tab new https://www.hiascend.com/developer/blog     # 记下 tId
+agent-browser tab <tId> && agent-browser eval --stdin < .crosspost-out/<slug>/ascend.js
+# → {mode:'edit', ok:true, postId, url}
+
+# ModelScope：--update 自己取 articleId，改完会再 publish 一次
+node $B modelscope <slug> --update > .crosspost-out/<slug>/modelscope.js
+agent-browser tab <tId> && agent-browser eval --stdin < .crosspost-out/<slug>/modelscope.js
+```
+
+- `--update` 要求 `published.json` 里这篇在该平台已经是 `published`。只有草稿的会明确报错，提示改用 `--draft-id` / `--id`。
+- **昇腾的 `details` 正文页有缓存**：接口返回 SUCCESS 之后旧内容还会挂一会儿。核对要用带随机参数的地址重新打开，别直接刷新。
+- 两边都是原地更新，链接不变，不用再 `record`（除非备注要改）。
 
 ## 昇腾社区参考值
 

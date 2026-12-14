@@ -1,3 +1,8 @@
+# DISABLED (2026-12-14, `gh workflow disable`).
+# The site is served by EdgeOne, not GitHub Pages, so the deploy job has failed on
+# every push since June 2026 with "Ensure GitHub Pages has been enabled" while the
+# site itself kept updating fine. Re-enable with `gh workflow enable "Deploy Blog to
+# GitHub Pages"` only if the site actually moves to Pages.
 name: Deploy Blog to GitHub Pages
 
 on:
