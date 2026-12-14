@@ -17,6 +17,8 @@
 | 图片上传 | `POST https://fileserver.developer.huaweicloud.com/FileServer/uploadFile`，FormData 字段 `fileCount=1, file, authCode` → `result.resultCode==='0'`，`result.UploadFileRsp.fileInfoList[0].fileDestUlr`（字段名本身就拼错成 Ulr） |
 | 存草稿 | `POST /devCenter/bbs/user/topic/save-topic-draft` → `data.topicId`（形如 `tmp-…`） |
 | 发布 | `POST /devCenter/bbs/user/topic/submit-topic`（请求体与存草稿相同，只是 `isSubmitTopic:'1'`）→ `data.topicId` 是正式帖子 id |
+| 改已发布的帖子 | `POST /devCenter/bbs/user/topic/edit-post`，请求体同上再加 `topicId` **和 `postId`** |
+| 取 `postId` | `GET /devCenter/bbs/user/topic/get-topic-detail-v2?topicId=<id>` → `data.result.postId` |
 | 草稿列表 / 删除 | `GET /devCenter/bbs/user/topic/get-topic-draft-list-v2`；`POST /devCenter/bbs/user/delete-topic-draft` |
 
 请求体（Markdown 编辑器，`editorType: 2`）：
@@ -38,6 +40,10 @@
   - 域名不在白名单 → `HD.65120041` `url is not in white list`，实测个人博客和 modelscope.cn 都不在内。
   脚本的处理是把这类 `<a>` 拆成 `文字（地址）` 纯文本，同时同步改 md，这样正文里地址仍然可读。
 - 发布还要求账号完成实名认证，存草稿不要求。
+- **已发布的帖子不能用 `submit-topic` 覆盖**（报 `HD.65120012 invalid update request`），要走 `edit-post`。
+  它要的 `postId` 是帖子一楼的 id，和 `topicId` 不是一个值（本例 `topicId=0223…6309` / `postId=0323…6713`），
+  只传 `topicId` 会报 `postId 不能为空`，把 `topicId` 当 `postId` 传会报 `post … not exist`。
+- `details` 正文页有缓存：`edit-post` 返回 SUCCESS 后旧内容还会挂一会儿，核对要带 cache-buster 参数重新打开。
 - 页面地址：草稿编辑 `/developer/blog/post-topic?sectionId=<fid>&topicId=<tmp-…>`；正式帖子 `/developer/blog/details/<topicId>`。
 
 ## ModelScope 研习社（modelscope.cn）

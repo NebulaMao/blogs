@@ -153,8 +153,8 @@ const embedImages = (images) => images.map((im) => ({
 // code 5008), then img/link URLs become cid:pic_N / cid:link_N with pictureList/hrefList,
 // and title/content/mdContent are base64(UTF-8). CSRF: each response's `next-token` header
 // is the x-csrf-token for the next write.
-function ascendApiScript({ title, md, html, images, section, tags, type, notify, publish, draftId }) {
-  const P = { title, md, html, images: embedImages(images), section, tags, type, notify, publish, draftId: draftId || null };
+function ascendApiScript({ title, md, html, images, section, tags, type, notify, publish, draftId, topicId }) {
+  const P = { title, md, html, images: embedImages(images), section, tags, type, notify, publish, draftId: draftId || null, topicId: topicId || null };
   return `(async()=>{${B64_UTF8}${B64_FILE}
 const P=${JSON.stringify(P)};
 if(location.hostname!=='www.hiascend.com') return {ok:false,error:'run this in a www.hiascend.com tab'};
@@ -198,17 +198,22 @@ doc.querySelectorAll('a').forEach(e=>{const h=e.getAttribute('href');if(!h)retur
   const n='link_'+links.length;links.push({title:'',href:h,name:n});e.setAttribute('href','cid:'+n);});
 pics.forEach(p=>{md=md.split(p.filePath).join('cid:'+p.fileName);});
 links.forEach(l=>{md=md.split('('+l.href+')').join('(cid:'+l.name+')');});
-const body={...(P.draftId?{topicId:P.draftId}:{}),topicClassIds:[],topicTags:tagIds,title:b64(P.title),
+let postId=null;
+if(P.topicId){const d=await api('GET','/devCenter/bbs/user/topic/get-topic-detail-v2?topicId='+P.topicId);
+  postId=((d.data||{}).result||{}).postId;
+  if(!postId) return {ok:false,step:'get-post-id',resp:d};}
+const body={...(P.draftId?{topicId:P.draftId}:{}),...(P.topicId?{topicId:P.topicId,postId:postId}:{}),topicClassIds:[],topicTags:tagIds,title:b64(P.title),
   topicAdditionalOption:{acceptPostNotice:P.notify?1:0,anonymous:0,postDisplayDesc:0},anonymous:0,
   content:b64(doc.body.innerHTML),mdContent:b64(md),
   pictureList:pics.map(p=>({...p,filePath:encodeURI(p.filePath)})),videoList:[],
   hrefList:links.map(l=>({...l,href:encodeURI(l.href)})),
   isSubmitTopic:P.publish?'1':'0',editorType:2,submitFrom:'1',sectionId:sec.fid,
   articleType:{'原创':'original','转载':'repost','翻译':'translation'}[P.type]||'original',isDisclaimerChecked:false};
-const res=await api('POST','/devCenter/bbs/user/topic/'+(P.publish?'submit-topic':'save-topic-draft'),body);
+const res=await api('POST','/devCenter/bbs/user/topic/'+(P.topicId?'edit-post':(P.publish?'submit-topic':'save-topic-draft')),body);
 const out={ok:ok(res),mode:P.publish?'publish':'draft',section:sec.name,sectionId:sec.fid,tags:P.tags,images:Object.keys(uploaded).length,resp:res};
-if(out.ok&&P.publish&&res.data&&res.data.topicId)out.url=location.origin+'/developer/blog/details/'+res.data.topicId;
-if(out.ok&&!P.publish){out.draftId=res.data&&res.data.topicId;out.editUrl=location.origin+'/developer/blog/post-topic?sectionId='+sec.fid+'&topicId='+out.draftId;const d=await api('GET','/devCenter/bbs/user/topic/get-topic-draft-list-v2');out.drafts=((d.data||{}).result||[]).map(x=>({id:x.draftId||x.id||x.topicId,title:x.title,time:x.updateTime||x.createTime}));}
+if(out.ok&&P.topicId){out.mode='edit';out.postId=postId;out.url=location.origin+'/developer/blog/details/'+P.topicId;}
+if(out.ok&&P.publish&&!P.topicId&&res.data&&res.data.topicId)out.url=location.origin+'/developer/blog/details/'+res.data.topicId;
+if(out.ok&&!P.publish&&!P.topicId){out.draftId=res.data&&res.data.topicId;out.editUrl=location.origin+'/developer/blog/post-topic?sectionId='+sec.fid+'&topicId='+out.draftId;const d=await api('GET','/devCenter/bbs/user/topic/get-topic-draft-list-v2');out.drafts=((d.data||{}).result||[]).map(x=>({id:x.draftId||x.id||x.topicId,title:x.title,time:x.updateTime||x.createTime}));}
 return out;
 })()`;
 }
@@ -388,7 +393,7 @@ function record(slug, platform, status, url, note) {
 const USAGE = `usage:
   crosspost.mjs list
   crosspost.mjs prepare <slug> [--cover <path>]
-  crosspost.mjs ascend <slug> --section <博客版块> --tags <t1,t2,..≤5> [--type 原创|转载|翻译] [--no-notify] [--draft-id <tmp-…>] [--publish]
+  crosspost.mjs ascend <slug> --section <博客版块> --tags <t1,t2,..≤5> [--type 原创|转载|翻译] [--no-notify] [--draft-id <tmp-…>] [--topic-id <已发布帖子 id>] [--publish]
   crosspost.mjs modelscope <slug> [--tags <t1,t2,..>] [--desc <简介≤200>] [--id <已有文章Id>] [--publish]
   crosspost.mjs record <slug> <ascend|modelscope> <draft|published> <url> [note]
 The ascend/modelscope commands print a page script: pipe it into \`agent-browser eval --stdin\` in a logged-in tab.`;
@@ -408,14 +413,14 @@ if (cmd === 'list') list();
 else if (cmd === 'prepare') { const cover = flag('--cover'); if (!args[0]) die(USAGE); await prepare(args[0], { cover }); }
 else if (cmd === 'ascend') {
   let section = flag('--section'); let tags = listArg(flag('--tags')); let type = flag('--type');
-  const notify = !bool('--no-notify'); const publish = bool('--publish'); const draftId = flag('--draft-id');
+  const notify = !bool('--no-notify'); const publish = bool('--publish'); const draftId = flag('--draft-id'); const topicId = flag('--topic-id');
   if (!args[0]) die(USAGE);
   const { meta, md } = await loadPrepared(args[0]);
   const fm = platformDefaults(meta, 'ascend');
   section = section || fm.section; tags = tags.length ? tags : listArg(fm.tags); type = type || fm.type || '原创';
   if (!section || !tags.length) die('ascend needs --section and --tags (or crosspost.ascend.section/tags in front-matter)\n' + USAGE);
   if (tags.length > 5) die('昇腾 allows at most 5 tags');
-  process.stdout.write(ascendApiScript({ title: meta.title, md, html: marked.parse(md), images: meta.images, section, tags, type, notify, publish, draftId }));
+  process.stdout.write(ascendApiScript({ title: meta.title, md, html: marked.parse(md), images: meta.images, section, tags, type, notify, publish, draftId, topicId }));
 }
 else if (cmd === 'modelscope') {
   const tags = flag('--tags'); const desc = flag('--desc'); const id = flag('--id'); const publish = bool('--publish');

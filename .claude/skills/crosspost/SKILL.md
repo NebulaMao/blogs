@@ -50,6 +50,7 @@ agent-browser tab close <tId>
 
 - 返回 `{ok:true, draftId, editUrl, drafts:[…]}`。`editUrl` 就是站内 Markdown 编辑器里的这篇草稿，用户可以打开审阅，再自己点发布。
 - 更新已有草稿时加 `--draft-id tmp-…`。版块名或标签不在列表里时，返回 `{error, options:[…]}` 并附上可选值。
+- **改一篇已经发布的帖子**：加 `--topic-id <已发布帖子 id>`（不要用 `--draft-id`，也不用再加 `--publish`）。脚本会自己去取这篇帖子的 `postId` 再走 `edit-post`，返回 `{mode:'edit', postId, url}`。改完正文页有缓存，用带随机参数的地址或硬刷新才看得到新内容。
 - 其他参数：`--type 原创|转载|翻译`（默认原创），`--no-notify`（关闭回帖通知）。
 - 正式发布（`--publish`）成功后返回 `url`（`/developer/blog/details/<topicId>`），草稿会被消费掉。
 - **昇腾对外链很严格，且只在发布时校验**（存草稿不校验）：含 `@` 的地址会报 `hrefList[N].href wrong fomat`，非白名单域名会报 `url is not in white list`。脚本已自动把所有非 `hiascend.com` / `huawei.com` 的链接拆成「文字（地址）」纯文本，地址仍然可读可复制，只是不可点击——包括文末那条原文链接。
