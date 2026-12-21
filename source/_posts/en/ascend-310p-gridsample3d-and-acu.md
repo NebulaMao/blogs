@@ -24,7 +24,22 @@ description: "Four waves of Ascend C optimization for GridSample3D on Ascend 310
 
 ---
 
-## 1. TL;DR
+## 1. What Is `GridSample3D` and Why Is It Hard to Optimize?
+
+Before diving into numbers, a quick primer on what `GridSample3D` (the 5D/3D form of PyTorch `F.grid_sample`, or `aclnnGridSampler3D` in CANN) actually does: **given a 3D feature volume and a table of sampling coordinates, resample the volume at those coordinates.**
+
+- **Inputs & math**: It takes a 5D feature volume `x` of shape `[N, C, D_in, H_in, W_in]` and a normalized coordinate grid `grid` of shape `[N, D_out, H_out, W_out, 3]` with `(x, y, z) ∈ [-1, 1]`. After unnormalizing coordinates into voxel space, it samples via `bilinear` (**trilinear interpolation** across 8 surrounding corners) or `nearest`, applying `zeros / border / reflection` padding and `align_corners` semantics, producing `[N, C, D_out, H_out, W_out]`.
+- **Where it shows up in production**: Virtually anywhere 3D spatial features need alignment or warping:
+  - **Autonomous driving**: 3D BEV / Occupancy models (SurroundOcc, FB-OCC, TPVFormer, UniAD, Voxel-RCNN) projecting features into 3D voxel grids;
+  - **3D medical imaging**: CT/MRI registration and segmentation (VoxelMorph, TransMorph, MONAI) warping 3D volumes by deformation fields;
+  - **3D vision & reconstruction**: Multi-view stereo cost-volume warping (MVSNet), TSDF fusion (NeuralRecon), ray sampling (Plenoxels), and 3D video flow.
+- **Why it is notoriously hard on NPUs**: Unlike regular compute (MatMul) or contiguous streaming (Elementwise), every output point performs **irregular 3D coordinate lookup + 8-corner trilinear accumulation**. Worse, memory locality splits sharply by workload: BEV and medical registration cluster tightly, while Voxel-RCNN and Plenoxels scatter randomly across the entire volume.
+
+On **Ascend 310P3**, stock CANN 9.2.2 simply falls back to `AI_CPU` for this operator, turning it into a glaring bottleneck across 3D pipelines. Here is the summary first, followed by all four optimization waves.
+
+---
+
+## 2. TL;DR
 
 1. **Why is stock `aclnnGridSampler3D` painfully slow on Ascend 310P3?** In CANN 9.2.2, the built-in Ascend C kernel under `__CCE_AICORE__ == 200` only compiles 2D FP32 Bilinear; `CheckAiCoreSuppport()` returns `false` on 310P3, forcing **29/29 real scenarios (100%) to fall back to `AI_CPU`** with 0% AI Core / Vector Core utilization. Worse, **FP16 is 2.8×–3.4× slower than FP32 on `AI_CPU`**, taking up to `1,785.8 ms` at `0.04 GB/s` effective bandwidth.
 2. **Four optimization waves push 28 non-tiny real scenarios to Min `5.00×` / Geomean `39.25×` / Median `46.89×` / Max `220.17×`.** Autonomous-driving `FB-OCC FP16` drops from `1,785.8 ms` to **`8.11 ms` (`220.17×`)**, `MVSNet FP16` drops from `430.0 ms` to **`2.25 ms` (`190.99×`)**, with 35/35 accuracy passes and zero `memcheck` errors.
@@ -38,9 +53,9 @@ description: "Four waves of Ascend C optimization for GridSample3D on Ascend 310
 
 ---
 
-## 2. Wave 0 & 0.5: Stock Baseline X-Ray and Hardware Micro-Probes
+## 3. Wave 0 & 0.5: Stock Baseline X-Ray and Hardware Micro-Probes
 
-### 2.1 Stock CANN 9.2.2 Baseline: 100% `AI_CPU` Fallback
+### 3.1 Stock CANN 9.2.2 Baseline: 100% `AI_CPU` Fallback
 
 Inspecting CANN 9.2.2 `ops-cv` source and running `msprof --task-time=on` on Device 1 made the root cause unmistakable:
 
@@ -55,7 +70,7 @@ To avoid synthetic benchmarks, I assembled **29 real 3D production shapes**:
 
 Stock numbers were brutal: `FB-OCC FP32` took `612.9 ms` (`0.22 GB/s`), and `FB-OCC FP16` took **`1,785.8 ms` (`0.04 GB/s`)** due to software half-precision conversion on `AI_CPU` — under 1% of the 204.8 GB/s DDR ceiling.
 
-### 2.2 Five Hardware Micro-Probes Before Writing Line One
+### 3.2 Five Hardware Micro-Probes Before Writing Line One
 
 Before writing a single line of operator code, five standalone micro-probes calibrated `dav-m200` on Device 1 (zero guesswork):
 
@@ -71,9 +86,9 @@ Before writing a single line of operator code, five standalone micro-probes cali
 
 ---
 
-## 3. Wave 1: Three-Tier Adaptive Ascend C Engine (15.5× Geomean)
+## 4. Wave 1: Three-Tier Adaptive Ascend C Engine (15.5× Geomean)
 
-### 3.1 Single 216 KB Static UB + Adaptive Dual Paths
+### 4.1 Single 216 KB Static UB + Adaptive Dual Paths
 
 3D GridSample workloads split sharply in memory locality: BEV and medical registration queries cluster tightly inside small 3D bounding boxes, whereas Voxel-RCNN and Plenoxels scatter randomly across the entire volume.
 
@@ -84,12 +99,12 @@ Wave 1 allocates one `216 KB` static `TBuf` (`<= 224 KB`, with `+256 B` bank-gro
   - **Path 2A (`P2A_STRIDED_C`)**: for sparse random queries (Voxel-RCNN / Plenoxels), issue one cross-`C` strided `DataCopy` to fetch `(x, x+1)` pairs across 64 channels at once, cutting `MTE2` instruction count by `128×`.
   - **Path 2B (`P2B_GEN`)**: general 4-pair 32B fallback.
 
-### 3.2 Two Subtle Traps Hit in Wave 1
+### 4.2 Two Subtle Traps Hit in Wave 1
 
 1. **`Cast<half, float>(..., CAST_RINT)` silently drops instructions on `dav-m200`.** FP16 outputs came back completely wrong; disassembly showed CANN 9.2.2 `bisheng` emitted **zero `VCONV.f322f16` instructions** for `CAST_RINT`. Switching to `RoundMode::CAST_NONE` immediately emitted 5 `VCONV.f322f16` instructions and brought FP16 `max_abs` down to `2.44e-4` (6× more accurate than stock `AI_CPU`'s `1.49e-3`).
 2. **Clamp order when `ix0 == -1` in `zeros` mode.** `ix1 = clamp(ix0 + 1, xMin, xMax)` must be computed *before* clamping `ix0`, otherwise clamping `ix0 = -1` to `0` first shifts `ix1` to `1` instead of `0`.
 
-### 3.3 The Wave 1 Surprise: 90% VEC-Bound?
+### 4.3 The Wave 1 Surprise: 90% VEC-Bound?
 
 Wave 1 passed 35/35 accuracy checks with 0 `memcheck` errors, already reaching **Min `1.75×` / Median `14.44×` / Geomean `15.54×` / Max `88.66×`**. Yet `msprof PipeUtilization` looked baffling:
 
@@ -100,7 +115,7 @@ Wave 1 passed 35/35 accuracy checks with 0 `memcheck` errors, already reaching *
 
 ---
 
-## 4. Wave 2: Disassembly Forensics — 466 Hidden `MOV CTRL` Flushes
+## 5. Wave 2: Disassembly Forensics — 466 Hidden `MOV CTRL` Flushes
 
 Dumping Wave 1's `grid_sample_3d_fp32.o` with `llvm-objdump -d` solved the mystery immediately.
 
@@ -122,11 +137,11 @@ Wave 2's `msprof` revealed the real hardware ceiling: `FB-OCC f32/f16` pinned `v
 
 ---
 
-## 5. Wave 3 & 3.1: 15-Core Concurrency, Native FP16 MAC, and a Cacheline Race Fix
+## 6. Wave 3 & 3.1: 15-Core Concurrency, Native FP16 MAC, and a Cacheline Race Fix
 
 ![Figure 3: Breaking the 8-AIC 99% VGATHER wall — Wave 2 pipeline saturation vs. Wave 3 15-core hardware overlap](https://www.modelscope.cn/datasets/xmccln/img/resolve/master/2026/12/fig3-15core-overlap-en-82c849.png)
 
-### 5.1 Unleashing All 15 Vector Engines (8 AIC + 7 AIV)
+### 6.1 Unleashing All 15 Vector Engines (8 AIC + 7 AIV)
 
 - Built 4 specialized ELFs: `{fp32, fp16} × {dav-m200 AIC, dav-m200-vec AIV}`.
 - Extended the 64B parameter struct with `taskBegin / taskCount`, splitting tasks by real compute-frequency ratio (`8 × 1080 = 8640` vs `7 × 1000 = 7000` → **`55.2%` AIC + `44.8%` AIV**).
@@ -144,13 +159,13 @@ Wave 2's `msprof` revealed the real hardware ceiling: `FB-OCC f32/f16` pinned `v
 
 (Tuning the FP16 split to `58.0%` AIC in Wave 3.1 shaved another `6.29%` off `FB-OCC f16`, bringing it down to **`8,110.9 us` — `220.17×` vs. stock baseline**.)
 
-### 5.2 Native FP16 MAC (Zero `VCONV`) + `C==1` Fast Path
+### 6.2 Native FP16 MAC (Zero `VCONV`) + `C==1` Fast Path
 
 - **Native FP16 trilinear MAC**: pre-convert the 8 weight arrays to `half` once before the channel loop (with strict `%512` 256B bank-group staggering between `wCompactH` and `vH_all`), then run `vmul.f16 + 3× vadd.f16` with **`CTRL = 0` and `VCONV = 0`**. All 6 FP16 workloads stayed at `max_abs <= 1.11e-3` (still beating stock `AI_CPU`'s `1.493e-3`). Notably, even with zero `VCONV`, single-kernel FP16 (`14.46 ms`) remained slightly slower than FP32 (`11.25 ms`), empirically proving `VGATHER.b16` has lower per-element hardware throughput than `VGATHER.b32` on `dav-m200`.
 - **`C == 1` zero-spill fast path & unified unroll**: skipped channel double-buffering and `wCompact` copies for single-channel VoxelMorph workloads, cutting FP16 `ST[X30]` spills from `139` to `86` and `LD[X30]` from `333` to `175`.
 - **Sub-Chunk 0 early exit to `Path 2A`**: if sub-chunk 0 already overflows UB, skip sub-chunks 1–3 and jump straight to `P2A`.
 
-### 5.3 Wave 3.1 Concurrency Forensics: Scalar D-Cache vs. `MTE3` Cacheline Race
+### 6.3 Wave 3.1 Concurrency Forensics: Scalar D-Cache vs. `MTE3` Cacheline Race
 
 On edge case `id=104` (`dhwOut = 259, C = 3`, short tail `pLen = 3`), even after adding `dcci(..., ENTIRE_DATA_CACHE)` for the scalar tail writeback, 1–2 out of 5 runs still showed `0xCCCCCCCC` garbage.
 
@@ -161,7 +176,7 @@ Address mapping exposed a classic false-sharing race:
 
 Adding batch-ownership serialization (`scalarTailShared`) strictly when `C > 1 && chunksPerBatch > 1 && 0 < (dhwOut % 256) < alignE` (zero overhead on all 29 real workloads) yielded 5/5 clean passes (`max_abs = 3.71e-7`) and 28/28 zero-error `mssanitizer` runs.
 
-### 5.4 Final Scoreboard (Device 1, Real Production Workloads)
+### 6.4 Final Scoreboard (Device 1, Real Production Workloads)
 
 | ID | Workload | Stock (`us`) | Wave 1 (`us`) | Wave 2 (`us`) | **Wave 3.1 15-Core (`us`)** | **Speedup vs. Stock** |
 |---:|---|---:|---:|---:|---:|---:|
@@ -193,7 +208,7 @@ Aggregate across 28 non-tiny workloads (`id=2` `2×2×2` runs single-stream at `
 
 ---
 
-## 6. Putting a Long-Running Tool to Work: Introducing `acu`
+## 7. Putting a Long-Running Tool to Work: Introducing `acu`
 
 The biggest friction in Ascend C kernel tuning isn't writing C++ — it's the fragmented diagnosis loop. On NVIDIA, one `ncu` command gives you Speed-Of-Light bars, Roofline, source-to-SASS hotspots, and baseline A/B diffs. On Ascend, you constantly bounce between raw `msprof op` CSVs, tens of thousands of lines of `llvm-objdump` output, and C++ source.
 
@@ -203,13 +218,13 @@ Because of that pain point, I have spent a long time building my own pure-Rust A
 
 ![Figure 4: Architecture and dogfooding loop of acu (Ascend Compute Utility)](https://www.modelscope.cn/datasets/xmccln/img/resolve/master/2026/12/fig4-acu-workflow-en-c3dbfe.png)
 
-### 6.1 Core Design
+### 7.1 Core Design
 
 - **Zero external crates, `< 1 MB` single binary**: instant startup on both `x86_64` dev machines and `aarch64` Ascend servers, with `--ssh` remote collection/inspection built in.
 - **Built-in SoC models**: `Ascend 310P3` (`dav-m200` 8 AIC + 7 AIV) and `Ascend 910B2 / 910B4` (`dav-c220`), automatically computing Roofline and firing auto-diagnostic rules (`R0`–`R8`).
 - **Multiple outputs**: colored terminal CLI, zero-CDN self-contained 5-tab interactive HTML/SVG reports (`--html`), and structured `--json` for CI gates and agentic loops.
 
-### 6.2 Real Output Slices from GridSample3D
+### 7.2 Real Output Slices from GridSample3D
 
 **1) `acu inspect` — SOL, Roofline, and Auto-Diagnostic Rules**
 
@@ -263,13 +278,13 @@ Geomean = 1.358x (matched=6)
 ELF Diff: dTEXT=-324B dST30=+201 dLD30=+267 dCTRL_L=-466 dBARV_L=+0 dVGAT=+1 dVCONV=-5 dVEC=+40 dCALL=+7
 ```
 
-### 6.3 Dogfooding Loop
+### 7.3 Dogfooding Loop
 
 Real kernels expose edge cases synthetic tests never catch. Tuning GridSample3D Waves 1–3 directly drove four fixes in `acu`: tracking actual destination registers `[Xd]` on `VCMAX`/`VCMIN` to eliminate false alignment warnings, adding `MOV Xn, #imm` constant propagation in `sync` to eliminate false asymmetric flag reports, adding a native `VCONV` column to `audit`/`diff`, and explicitly counting `ST + STP` together under `ST30`. Once the rule set and reports are polished, I plan to share `acu` publicly.
 
 ---
 
-## 7. Three Takeaways
+## 8. Three Takeaways
 
 1. **Calibrate the hardware with micro-probes before drawing the architecture.** Real streaming DDR (`158.2 GB/s`), the `224 KB` UB hard ceiling, exact unaligned `DataCopy`, and `VGATHER.b16` vs. `b32` throughput decided half the design upfront.
 2. **Disassembly sees what C++ hides.** 466 hot-loop `MOV CTRL` flushes behind high-level APIs, `CAST_RINT` silently dropping `VCONV`, and a cross-core scalar D-Cache vs. `MTE3` cacheline race only surface when you inspect the binary and hardware traces.
