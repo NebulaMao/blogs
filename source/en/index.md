@@ -14,6 +14,7 @@ This is the English section of **Nebulamao's Blog** — notes and write-ups on A
 
 ### Posts
 
+- [Cutting PEAR (Qwen3.8-27B) TTFT by 64.8% on Ascend 910C — Three Surgical Fixes, Two Upstream Backports, and Two Honest Negative Results](/en/pear-qwen38-ascend-opt/)
 - [Optimizing GridSample3D on Ascend 310P3 up to 220× — 15-Core Concurrency, 466 Eliminated MOV CTRL Flushes, and acu](/en/ascend-310p-gridsample3d-and-acu/)
 - [Fine-tuning Qwen4-35B into an Ascend C Operator Optimizer — Four 910Bs, Eight Rounds, and One Sentence Repeated 164 Times](/en/qwen4-ascendc-operator-finetune/)
 - [AscendC Mix-Kernel Pipeline, Dissected — Why Bit-Correct Code Isn't Fast, and Why the Ring Should Stop at 4 Slots](/en/ascendc-mix-kernel-cube-vector-pipeline/)
