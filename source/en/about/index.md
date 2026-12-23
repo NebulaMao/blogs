@@ -49,8 +49,14 @@ I believe in the **"super individual"**: empowered by AI, a solo developer can r
 - 💬 Comments are powered by [Giscus](https://giscus.app/) — feel free to leave a note under any post
 - 🌐 Site: <https://blogs.xmccln.top>
 
-### Contact
+### Contact & Links
 
+- Portfolio overview: [2024–2026 Technical Portfolio](/en/portfolio-2024-2026/)
 - GitHub: [github.com/nebulamao](https://github.com/nebulamao)
+- GitCode / AtomGit: `@Nebulamao` (linked ID `m0_66826439`)
+- ModelScope: `xmccln` ([PEAR 910C](https://modelscope.cn/learn/441055) · [GridSample3D](https://modelscope.cn/learn/440983) · [Qwen4 SFT](https://modelscope.cn/posts/440357))
+- Ascend Community posts: [PEAR 910C](https://www.hiascend.com/developer/blog/details/02241233292221297014) · [GridSample3D](https://www.hiascend.com/developer/blog/details/02233233206894270519) · [Qwen4 SFT](https://www.hiascend.com/developer/blog/details/02234232593980356309)
+- CSDN: `m0_66826439`
+- Bonjour!: [bonjour.bio/k6fbc6](https://bonjour.bio/k6fbc6)
 
 If a post helped you, feel free to follow me on GitHub or join the discussion in the comments 🚀

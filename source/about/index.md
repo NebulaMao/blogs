@@ -48,8 +48,14 @@ aside: false
 - 💬 评论由 [Giscus](https://giscus.app/) 驱动，欢迎在文章下方留言交流
 - 🌐 站点地址：<https://blogs.xmccln.top>
 
-### 联系我
+### 联系我与全网足迹
 
+- 作品集总览：[2024–2026 个人技术作品集](/2026/12/23/portfolio-2024-2026/)
 - GitHub: [github.com/nebulamao](https://github.com/nebulamao)
+- GitCode / AtomGit: `@Nebulamao`（同源 ID `m0_66826439`）
+- ModelScope 魔搭: `xmccln`（[PEAR 910C](https://modelscope.cn/learn/441055) · [GridSample3D](https://modelscope.cn/learn/440983) · [Qwen4 微调](https://modelscope.cn/posts/440357)）
+- 昇腾社区博文: [PEAR 910C](https://www.hiascend.com/developer/blog/details/02241233292221297014) · [GridSample3D](https://www.hiascend.com/developer/blog/details/02233233206894270519) · [Qwen4 微调](https://www.hiascend.com/developer/blog/details/02234232593980356309)
+- CSDN: `m0_66826439`
+- Bonjour!: [bonjour.bio/k6fbc6](https://bonjour.bio/k6fbc6)
 
 如果文章对你有帮助，欢迎到 GitHub 关注我，或在评论区一起讨论 🚀
